@@ -38,18 +38,26 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import android.database.Cursor;
+import android.os.Environment;
+import android.provider.OpenableColumns;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Collections;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String INDEX = "https://" + HOST + "/index.html";
-    private static final String CSP = "default-src 'none'; script-src 'self'; "
+    private static final String CSP = "default-src 'none'; connect-src 'self'; script-src 'self'; "
             + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             + "font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
     private static final int OPEN_DOCUMENT = 100;
     private static final int CREATE_DOCUMENT = 101;
 
+    private final AtomicReference<Intent> incomingDocument = new AtomicReference<>();
     private WebView sheetView;
     private FrameLayout content;
     private WebView printView;
@@ -96,6 +104,10 @@ public final class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath();
+                if ("https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority())
+                        && "GET".equals(request.getMethod()) && "/incoming-document".equals(path)) {
+                    return takeDocument();
+                }
                 if ("https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority())
                         && path != null && path.matches("/(?:index\\.html|(?:css|js)/(?:[\\w-]+/)*[\\w-]+\\.(?:css|js))")) {
                     try {
@@ -149,6 +161,7 @@ public final class MainActivity extends Activity {
         });
         bridge.waiting = state != null && state.getBoolean("exportPickerOpen") && exportFile().isFile();
         if (!bridge.waiting) exportFile().delete();
+        receiveDocument(getIntent());
         sheetView.loadUrl(INDEX);
     }
 
@@ -432,5 +445,64 @@ public final class MainActivity extends Activity {
             return text == null ? null : text.toString();
         }
     }
-}
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (receiveDocument(intent)) {
+            setIntent(intent);
+            sheetView.evaluateJavascript("window.dispatchEvent(new Event('office-open'))", null);
+        }
+    }
+
+    private boolean receiveDocument(Intent intent) {
+        if (!Intent.ACTION_VIEW.equals(intent.getAction())) return false;
+        Uri uri = intent.getData();
+        if (uri == null || !("content".equals(uri.getScheme()) || "file".equals(uri.getScheme()))) return false;
+        incomingDocument.set(intent);
+        return true;
+    }
+
+    private String displayName(Uri uri) {
+        String[] columns = {OpenableColumns.DISPLAY_NAME};
+        try (Cursor cursor = getContentResolver().query(uri, columns, null, null, null)) {
+            int column = cursor == null ? -1 : cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+            if (column >= 0 && cursor.moveToFirst() && !cursor.isNull(column)) return cursor.getString(column);
+        } catch (RuntimeException ignored) {
+            // Some providers allow streaming without exposing metadata.
+        }
+        return "Documento";
+    }
+
+    // Called on WebView's resource thread. Only the URI supplied by Android can be read.
+    private WebResourceResponse takeDocument() {
+        Intent document = incomingDocument.getAndSet(null);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        if (document == null) return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content", headers, null);
+        try {
+            Uri uri = document.getData();
+            String type = document.getType();
+            if (type == null && "content".equals(uri.getScheme())) type = getContentResolver().getType(uri);
+            String name;
+            InputStream stream;
+            if ("content".equals(uri.getScheme())) {
+                name = displayName(uri);
+                stream = getContentResolver().openInputStream(uri);
+            } else {
+                // Older file managers can pass a file URI. Exclude private app storage.
+                File file = new File(uri.getPath()).getCanonicalFile();
+                String shared = Environment.getExternalStorageDirectory().getCanonicalPath() + File.separator;
+                if (!file.getPath().startsWith(shared) || file.getPath().startsWith(shared + "Android/")
+                        || !file.isFile()) throw new IOException("Not a shared file");
+                name = file.getName();
+                stream = new FileInputStream(file);
+            }
+            if (stream == null) throw new IOException("Unavailable document");
+            headers.put("X-Document-Name", Uri.encode(name));
+            return new WebResourceResponse(type == null ? "application/octet-stream" : type, null, 200, "OK", headers, stream);
+        } catch (IOException | RuntimeException e) {
+            return new WebResourceResponse("text/plain", "UTF-8", 403, "Unavailable", headers, null);
+        }
+    }
+}

@@ -4,10 +4,12 @@ Hoja de cálculo en español para el navegador y Android. Ambas versiones funcio
 
 ## Android
 
-Descarga la [APK 1.3.1](https://raw.githubusercontent.com/jceronch1/Hoja-de-Calculo/main/dist/Hoja-de-calculo.apk), ábrela desde **Archivos** en el teléfono e instálala.
+Descarga la [APK 1.3.2](https://raw.githubusercontent.com/jceronch1/Hoja-de-Calculo/main/dist/Hoja-de-calculo.apk), ábrela desde **Archivos** en el teléfono e instálala.
 Si Android solicita autorización para esa fuente, actívala para la aplicación desde la que estás
 abriendo el archivo. La APK está firmada para instalación directa y admite Android 8.0 o posterior.
 Mantén actualizado Android System WebView para abrir libros de Excel comprimidos.
+
+Instala la APK encima de la versión anterior pulsando **Actualizar**. En el gestor de archivos, toca un archivo **.xlsx** y selecciona **Abrir con → Hoja de cálculo** si Android te ofrece varias aplicaciones.
 
 - Toca una celda para seleccionarla, tócala dos veces para editar dentro de ella
   o mantenla pulsada para abrir el menú contextual. También puedes editar desde la barra de fórmulas.

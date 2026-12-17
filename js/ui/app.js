@@ -7,6 +7,46 @@
   const LS = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del(k) { try { localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } } };
   HC.LS = LS;
 
+
+  // Reuse the regular importer once restoration of the last document has finished.
+  function listenForDocuments() {
+    const extensions = {
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+      'application/vnd.ms-excel.sheet.macroenabled.12': 'xlsm',
+      'text/csv': 'csv',
+      'text/tab-separated-values': 'tsv',
+      'application/csv': 'csv',
+    };
+    const supported = new Set(Object.values(extensions).concat(['txt']));
+    async function receive() {
+      try {
+        const response = await fetch('/incoming-document', { cache: 'no-store' });
+        if (response.status === 204) return false;
+        if (!response.ok) throw new Error('Android no permitió leer el archivo. Ábrelo desde el menú Archivo.');
+        const type = (response.headers.get('Content-Type') || '').split(';')[0].toLowerCase();
+        let name = decodeURIComponent(response.headers.get('X-Document-Name') || 'Documento')
+          .replace(/[\\/\x00-\x1f]/g, '-').trim() || 'Documento';
+        const ext = name.split('.').pop().toLowerCase();
+        if (!supported.has(ext)) {
+          if (!extensions[type]) throw new Error('El formato del archivo no es compatible.');
+          name += '.' + extensions[type];
+        }
+        const blob = await response.blob();
+        if (app.wb.modified || app.edit) {
+          const proceed = await ui.confirm('Hay cambios pendientes. ¿Quieres abrir «' + name + '» y sustituir el contenido actual?', { ok: 'Abrir' });
+          if (!proceed) return true;
+        }
+        await HC.files.openFile(new File([blob], name, { type }));
+      } catch (error) {
+        ui.alert(error.message || 'No se pudo leer el archivo.', 'Abrir archivo');
+      }
+      return true;
+    }
+    let queue = receive();
+    window.addEventListener('office-open', () => { queue = queue.then(receive, receive); });
+    return queue;
+  }
+
   const app = (HC.app = {
     wb: null, grid: null, edit: null, clip: null, fillDrag: null, drag: null, showFormulas: false,
     touchSelection: false, touchFill: null, touches: new Map(),
@@ -34,6 +74,7 @@
       document.addEventListener('cut', (e) => this.onClipboard(e));
       document.addEventListener('paste', (e) => this.onPasteEvent(e));
       document.addEventListener('keydown', (e) => this.onGlobalKey(e));
+      if (window.AndroidSpreadsheet) listenForDocuments();
     },
     applySettings(refresh) {
       const s = this.settings;
